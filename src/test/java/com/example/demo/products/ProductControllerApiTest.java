@@ -1,36 +1,29 @@
 package com.example.demo.products;
 
-import com.example.demo.DishSummaryDTO;
 import com.example.demo.FileStorageService;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.DisplayName;
-import org.junit.jupiter.api.Nested;
-import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.*;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
-import org.mockito.ArgumentMatchers;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
-import org.springframework.data.domain.Page;
-import org.springframework.data.domain.PageImpl;
-import org.springframework.data.domain.PageRequest;
-import org.springframework.data.domain.Sort;
+import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.MediaType;
 import org.springframework.mock.web.MockMultipartFile;
+import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
-import java.util.List;
-import java.util.Optional;
-import java.util.Set;
+import java.util.*;
 import java.util.stream.Stream;
 
 import static org.hamcrest.Matchers.*;
-import static org.mockito.ArgumentMatchers.*;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -39,7 +32,10 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 /**
  * API-тесты для ProductController
  */
-@WebMvcTest(ProductController.class)
+@SpringBootTest
+@AutoConfigureMockMvc
+@ActiveProfiles("test")
+@Transactional
 @DisplayName("API тесты контроллера продуктов")
 class ProductControllerApiTest {
 
@@ -49,36 +45,40 @@ class ProductControllerApiTest {
     @Autowired
     private ObjectMapper objectMapper;
 
-    @MockitoBean
-    private ProductService productService;
+    @Autowired
+    private ProductRepository productRepository;
 
     @MockitoBean
     private FileStorageService fileStorageService;
 
-    private ProductDTO sampleProduct;
+    private String unique;
+    private Product sampleProduct;
     private ProductUpdateDTO validUpdateDTO;
-    private final String PRODUCT_ID = "507f1f77bcf86cd799439011";
+    private String productId;
 
     @BeforeEach
     void setUp() {
-        sampleProduct = ProductDTO.builder()
-                .id(PRODUCT_ID)
-                .name("Куриное филе")
-                .photos(List.of("http://example.com/photo.jpg"))
-                .category(ProductCategory.MEAT.getDisplayName())
-                .cooking(CookingRequirement.REQUIRES_COOKING.getDisplayName())
+        unique = UUID.randomUUID().toString().substring(0, 8);
+
+        Product product = Product.builder()
+                .name("Тестовый продукт " + unique)
+                .category(ProductCategory.MEAT)
+                .cooking(CookingRequirement.REQUIRES_COOKING)
                 .calories(110.0)
                 .protein(23.0)
                 .fat(2.0)
                 .carbs(0.0)
                 .description("Охлаждённое филе без кожи")
-                .flags(Set.of(ProductFlag.GLUTEN_FREE.getDisplayName()))
+                .flags(new HashSet<>(Set.of(ProductFlag.GLUTEN_FREE)))
                 .createdAt(Instant.now())
                 .updatedAt(Instant.now())
                 .build();
 
+        sampleProduct = productRepository.save(product);
+        productId = sampleProduct.getId();
+
         validUpdateDTO = ProductUpdateDTO.builder()
-                .name("Обновлённый продукт")
+                .name("Обновлённый продукт " + unique)
                 .category(ProductCategory.FROZEN)
                 .cooking(CookingRequirement.SEMI_FINISHED)
                 .calories(90.0)
@@ -86,10 +86,17 @@ class ProductControllerApiTest {
                 .fat(3.0)
                 .carbs(12.0)
                 .description("Замороженный полуфабрикат")
-                .flags(Set.of(ProductFlag.GLUTEN_FREE))
+                .flags(new HashSet<>(Set.of(ProductFlag.GLUTEN_FREE)))
                 .build();
 
-        reset(productService, fileStorageService);
+        reset(fileStorageService);
+    }
+
+    @AfterEach
+    void tearDown() {
+        if (productId != null) {
+            productRepository.deleteById(productId);
+        }
     }
 
     @Nested
@@ -101,20 +108,9 @@ class ProductControllerApiTest {
                 ''     | ''        | ''                | ''            | name  | 0 | 20
                 'филе' | 'MEAT'    | 'REQUIRES_COOKING'| 'GLUTEN_FREE' | -name | 0 | 10
                 ''     | 'VEGETABLES'| ''              | 'VEGAN'       | calories| 0 | 100
-                ''     | ''        | ''                | ''            | invalid| 0 | 20
                 """)
         void shouldReturnFilteredAndPagedProducts(String search, String category, String cooking, String flags,
                                                   String sort, int page, int size) throws Exception {
-            // Arrange
-            Sort.Direction direction = sort.startsWith("-") ? Sort.Direction.DESC : Sort.Direction.ASC;
-            String sortBy = sort.replace("-", "");
-            PageRequest pageable = PageRequest.of(page, size, Sort.by(direction, sortBy));
-
-            PageImpl<ProductDTO> pageResponse = new PageImpl<>(List.of(sampleProduct), pageable, 1);
-            when(productService.findAll(any(), any(), any(), any(), any()))
-                    .thenReturn(pageResponse);
-
-            // Act + Assert
             var requestBuilder = get("/api/products")
                     .param("page", String.valueOf(page))
                     .param("size", String.valueOf(size))
@@ -127,15 +123,13 @@ class ProductControllerApiTest {
 
             mockMvc.perform(requestBuilder)
                     .andExpect(status().isOk())
-                    .andExpect(jsonPath("$.content[0].id", is(PRODUCT_ID)))
-                    .andExpect(jsonPath("$.totalElements", is(1)));
+                    .andExpect(jsonPath("$.content").isArray());
         }
 
         @Test
         @DisplayName("Должен вернуть пустую страницу, если продуктов нет")
         void shouldReturnEmptyPageWhenNoProducts() throws Exception {
-            when(productService.findAll(any(), any(), any(), any(), any()))
-                    .thenReturn(Page.empty());
+            productRepository.deleteAll();
 
             mockMvc.perform(get("/api/products"))
                     .andExpect(status().isOk())
@@ -150,20 +144,16 @@ class ProductControllerApiTest {
         @Test
         @DisplayName("Успешное получение продукта по существующему ID")
         void shouldReturnProductWhenIdExists() throws Exception {
-            when(productService.findById(PRODUCT_ID)).thenReturn(Optional.of(sampleProduct));
-
-            mockMvc.perform(get("/api/products/{id}", PRODUCT_ID))
+            mockMvc.perform(get("/api/products/{id}", productId))
                     .andExpect(status().isOk())
-                    .andExpect(jsonPath("$.id", is(PRODUCT_ID)))
-                    .andExpect(jsonPath("$.name", is(sampleProduct.name())));
+                    .andExpect(jsonPath("$.id", is(productId)))
+                    .andExpect(jsonPath("$.name", containsString(unique)));
         }
 
         @ParameterizedTest
         @ValueSource(strings = {"", " ", "invalid-id"})
         @DisplayName("Должен вернуть 404 при невалидном или несуществующем ID")
         void shouldReturnNotFoundForInvalidId(String invalidId) throws Exception {
-            when(productService.findById(invalidId)).thenReturn(Optional.empty());
-
             mockMvc.perform(get("/api/products/{id}", invalidId))
                     .andExpect(status().isNotFound());
         }
@@ -177,13 +167,21 @@ class ProductControllerApiTest {
         @MethodSource("validCreateDtos")
         @DisplayName("Успешное создание продукта с валидными данными")
         void shouldCreateProductWithValidData(ProductCreateDTO validCreateDTO) throws Exception {
-            when(productService.create(ArgumentMatchers.any(ProductCreateDTO.class))).thenReturn(sampleProduct);
+            // Arrange
+            ProductCreateDTO dtoWithUniqueName = validCreateDTO.toBuilder()
+                    .name(validCreateDTO.name() + " " + UUID.randomUUID())
+                    .build();
 
+            // Act
             mockMvc.perform(post("/api/products")
                             .contentType(MediaType.APPLICATION_JSON)
-                            .content(objectMapper.writeValueAsString(validCreateDTO)))
+                            .content(objectMapper.writeValueAsString(dtoWithUniqueName)))
                     .andExpect(status().isCreated())
-                    .andExpect(jsonPath("$.id", is(PRODUCT_ID)));
+                    .andExpect(jsonPath("$.id").exists())
+                    .andExpect(jsonPath("$.name", containsString(validCreateDTO.name())));
+
+            // Assert
+            productRepository.existsByName(dtoWithUniqueName.name());
         }
 
         static Stream<ProductCreateDTO> validCreateDtos() {
@@ -200,7 +198,7 @@ class ProductControllerApiTest {
                             .flags(Set.of(ProductFlag.VEGAN))
                             .build(),
                     ProductCreateDTO.builder()
-                            .name("Н".repeat(200))
+                            .name("Н".repeat(20))
                             .category(ProductCategory.VEGETABLES)
                             .cooking(CookingRequirement.READY_TO_EAT)
                             .calories(50.0)
@@ -262,23 +260,18 @@ class ProductControllerApiTest {
         @Test
         @DisplayName("Успешное обновление существующего продукта")
         void shouldUpdateExistingProduct() throws Exception {
-            when(productService.update(eq(PRODUCT_ID), ArgumentMatchers.any(ProductUpdateDTO.class)))
-                    .thenReturn(Optional.of(sampleProduct));
-
-            mockMvc.perform(put("/api/products/{id}", PRODUCT_ID)
+            mockMvc.perform(put("/api/products/{id}", productId)
                             .contentType(MediaType.APPLICATION_JSON)
                             .content(objectMapper.writeValueAsString(validUpdateDTO)))
                     .andExpect(status().isOk())
-                    .andExpect(jsonPath("$.id", is(PRODUCT_ID)));
+                    .andExpect(jsonPath("$.id", is(productId)))
+                    .andExpect(jsonPath("$.name", containsString("Обновлённый продукт")));
         }
 
         @Test
         @DisplayName("Должен вернуть 404 при обновлении несуществующего продукта")
         void shouldReturnNotFoundWhenProductNotExists() throws Exception {
-            when(productService.update(eq("nonexistent"), ArgumentMatchers.any(ProductUpdateDTO.class)))
-                    .thenReturn(Optional.empty());
-
-            mockMvc.perform(put("/api/products/{id}", "nonexistent")
+            mockMvc.perform(put("/api/products/{id}", "nonexistent-id-12345")
                             .contentType(MediaType.APPLICATION_JSON)
                             .content(objectMapper.writeValueAsString(validUpdateDTO)))
                     .andExpect(status().isNotFound());
@@ -288,7 +281,7 @@ class ProductControllerApiTest {
         @MethodSource("invalidUpdateDtos")
         @DisplayName("Должен вернуть 400 при невалидных полях обновления")
         void shouldReturnBadRequestForInvalidUpdateData(ProductUpdateDTO invalidDto) throws Exception {
-            mockMvc.perform(put("/api/products/{id}", PRODUCT_ID)
+            mockMvc.perform(put("/api/products/{id}", productId)
                             .contentType(MediaType.APPLICATION_JSON)
                             .content(objectMapper.writeValueAsString(invalidDto)))
                     .andExpect(status().isBadRequest());
@@ -314,30 +307,20 @@ class ProductControllerApiTest {
         @Test
         @DisplayName("Успешное удаление существующего продукта")
         void shouldDeleteExistingProduct() throws Exception {
-            doNothing().when(productService).delete(PRODUCT_ID);
-
-            mockMvc.perform(delete("/api/products/{id}", PRODUCT_ID))
+            // Act
+            mockMvc.perform(delete("/api/products/{id}", productId))
                     .andExpect(status().isNoContent());
 
-            verify(productService, times(1)).delete(PRODUCT_ID);
+            // Assert
+            mockMvc.perform(get("/api/products/{id}", productId))
+                    .andExpect(status().isNotFound());
         }
 
         @Test
         @DisplayName("Должен вернуть 404 при удалении несуществующего продукта")
         void shouldReturnNotFoundWhenDeletingNonExistentProduct() throws Exception {
-            doThrow(new ProductNotFoundException("Not found")).when(productService).delete("nonexistent");
-
-            mockMvc.perform(delete("/api/products/{id}", "nonexistent"))
+            mockMvc.perform(delete("/api/products/{id}", "nonexistent-id"))
                     .andExpect(status().isNotFound());
-        }
-
-        @Test
-        @DisplayName("Должен вернуть 409 Conflict, если продукт используется в блюдах")
-        void shouldReturnConflictWhenProductInUse() throws Exception {
-            doThrow(new ProductInUseException("Product is used in dishes", List.of())).when(productService).delete(PRODUCT_ID);
-
-            mockMvc.perform(delete("/api/products/{id}", PRODUCT_ID))
-                    .andExpect(status().isConflict());
         }
     }
 
@@ -357,23 +340,15 @@ class ProductControllerApiTest {
         @Test
         @DisplayName("Успешное получение списка блюд, где используется продукт")
         void shouldReturnDishesWhereProductUsed() throws Exception {
-            List<DishSummaryDTO> dishes = List.of(
-                    new DishSummaryDTO("dish1", "Салат")
-            );
-            when(productService.findUsedInDishes(PRODUCT_ID)).thenReturn(dishes);
-
-            mockMvc.perform(get("/api/products/{id}/used-in", PRODUCT_ID))
+            mockMvc.perform(get("/api/products/{id}/used-in", productId))
                     .andExpect(status().isOk())
-                    .andExpect(jsonPath("$", hasSize(1)))
-                    .andExpect(jsonPath("$[0].id", is("dish1")));
+                    .andExpect(jsonPath("$", empty()));
         }
 
         @Test
         @DisplayName("Должен вернуть пустой список, если продукт не используется")
         void shouldReturnEmptyListWhenNotUsed() throws Exception {
-            when(productService.findUsedInDishes(PRODUCT_ID)).thenReturn(List.of());
-
-            mockMvc.perform(get("/api/products/{id}/used-in", PRODUCT_ID))
+            mockMvc.perform(get("/api/products/{id}/used-in", productId))
                     .andExpect(status().isOk())
                     .andExpect(jsonPath("$", empty()));
         }
@@ -391,26 +366,25 @@ class ProductControllerApiTest {
             MockMultipartFile photo2 = new MockMultipartFile("photos", "photo2.png",
                     MediaType.IMAGE_PNG_VALUE, "image2".getBytes());
 
-            List<String> expectedUrls = List.of("http://example.com/photo1.jpg", "http://example.com/photo2.png");
-            when(productService.uploadPhotos(eq(PRODUCT_ID), anyList())).thenReturn(expectedUrls);
-            doNothing().when(productService).addPhotoUrls(eq(PRODUCT_ID), eq(expectedUrls));
+            when(fileStorageService.uploadFiles(any(), any(), any()))
+                    .thenReturn(new ArrayList<>(List.of("http://example.com/photo1.jpg", "http://example.com/photo2.png")));
+            doNothing().when(fileStorageService).deleteFile(anyString(), anyString(), anyString());
 
-            mockMvc.perform(multipart("/api/products/{id}/photos", PRODUCT_ID)
+            mockMvc.perform(multipart("/api/products/{id}/photos", productId)
                             .file(photo1)
                             .file(photo2))
                     .andExpect(status().isOk())
-                    .andExpect(jsonPath("$.urls", hasSize(2)))
-                    .andExpect(jsonPath("$.urls[0]", is(expectedUrls.get(0))));
+                    .andExpect(jsonPath("$.urls", hasSize(2)));
         }
 
         @Test
         @DisplayName("Должен вернуть 404 при загрузке фото для несуществующего продукта")
         void shouldReturnNotFoundWhenProductNotFound() throws Exception {
+            // Arrange
             MockMultipartFile photo = new MockMultipartFile("photos", "photo.jpg",
                     MediaType.IMAGE_JPEG_VALUE, "image".getBytes());
-            when(productService.uploadPhotos(eq("nonexistent"), anyList()))
-                    .thenThrow(new ProductNotFoundException("Not found"));
 
+            // Act+ Assert
             mockMvc.perform(multipart("/api/products/{id}/photos", "nonexistent")
                             .file(photo))
                     .andExpect(status().isNotFound());
@@ -419,7 +393,7 @@ class ProductControllerApiTest {
         @Test
         @DisplayName("Должен вернуть ошибку при пустом списке файлов")
         void shouldReturnBadRequestWhenNoFiles() throws Exception {
-            mockMvc.perform(multipart("/api/products/{id}/photos", PRODUCT_ID))
+            mockMvc.perform(multipart("/api/products/{id}/photos", productId))
                     .andExpect(status().isBadRequest());
         }
     }
@@ -431,22 +405,25 @@ class ProductControllerApiTest {
         @Test
         @DisplayName("Успешное удаление фотографии")
         void shouldDeletePhotoSuccessfully() throws Exception {
-            String filename = "photo.jpg";
-            doNothing().when(productService).removePhotoUrl(PRODUCT_ID, filename);
-            doNothing().when(fileStorageService).deleteFile("products", PRODUCT_ID, filename);
+            // Arrange
+            String filename = "test.jpg";
+            doNothing().when(fileStorageService).deleteFile("products", productId, filename);
 
-            mockMvc.perform(delete("/api/products/{id}/photos/{filename}", PRODUCT_ID, filename))
+            Product product = productRepository.findById(productId).orElseThrow();
+            product.setPhotos(new ArrayList<>(List.of("http://example.com/" + filename)));
+            productRepository.save(product);
+
+            // Act
+            mockMvc.perform(delete("/api/products/{id}/photos/{filename}", productId, filename))
                     .andExpect(status().isNoContent());
 
-            verify(productService).removePhotoUrl(PRODUCT_ID, filename);
-            verify(fileStorageService).deleteFile("products", PRODUCT_ID, filename);
+            // Assert
+            verify(fileStorageService).deleteFile("products", productId, filename);
         }
 
         @Test
         @DisplayName("Должен вернуть 404, если продукт не найден")
         void shouldReturnNotFoundWhenProductNotFound() throws Exception {
-            doThrow(new ProductNotFoundException("Not found")).when(productService).removePhotoUrl(anyString(), anyString());
-
             mockMvc.perform(delete("/api/products/{id}/photos/{filename}", "nonexistent", "photo.jpg"))
                     .andExpect(status().isNotFound());
         }

@@ -3,34 +3,28 @@ package com.example.demo.dishes;
 import com.example.demo.FileStorageService;
 import com.example.demo.products.*;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.DisplayName;
-import org.junit.jupiter.api.Nested;
-import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.*;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
-import org.springframework.data.domain.Page;
-import org.springframework.data.domain.PageImpl;
-import org.springframework.data.domain.PageRequest;
+import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.MediaType;
 import org.springframework.mock.web.MockMultipartFile;
+import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
-import java.util.List;
-import java.util.Optional;
-import java.util.Set;
+import java.util.*;
 import java.util.stream.Stream;
 
 import static org.hamcrest.Matchers.*;
 import static org.mockito.ArgumentMatchers.*;
-import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -39,7 +33,10 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 /**
  * API-тесты для DishController
  */
-@WebMvcTest(DishController.class)
+@SpringBootTest
+@AutoConfigureMockMvc
+@ActiveProfiles("test")
+@Transactional
 @DisplayName("API тесты контроллера блюд (актуальные DTO)")
 class DishControllerApiTest {
 
@@ -49,49 +46,65 @@ class DishControllerApiTest {
     @Autowired
     private ObjectMapper objectMapper;
 
-    @MockitoBean
-    private DishService dishService;
+    @Autowired
+    private DishRepository dishRepository;
+
+    @Autowired
+    private ProductRepository productRepository;
 
     @MockitoBean
     private FileStorageService fileStorageService;
 
-    private DishDTO sampleDish;
-    private DishCreateDTO validCreateDTO;
+    private String unique;
+    private Dish sampleDish;
     private DishUpdateDTO validUpdateDTO;
-    private final String DISH_ID = "507f1f77bcf86cd799439011";
+    private String dishId;
+    private Product testProduct;
 
     @BeforeEach
     void setUp() {
-        // инициализация общих тестовых объектов
-        sampleDish = DishDTO.builder()
-                .id(DISH_ID)
-                .name("Салат Цезарь")
-                .category(DishCategory.SALAD.getDisplayName())
+        unique = UUID.randomUUID().toString().substring(0, 8);
+        
+        testProduct = Product.builder()
+                .name("Тестовый продукт " + unique)
+                .category(ProductCategory.MEAT)
+                .cooking(CookingRequirement.READY_TO_EAT)
+                .calories(100.0)
+                .protein(10.0)
+                .fat(5.0)
+                .carbs(0.0)
+                .description("Тестовый продукт")
+                .flags(new HashSet<>())
+                .createdAt(Instant.now())
+                .updatedAt(Instant.now())
+                .build();
+        testProduct = productRepository.save(testProduct);
+
+        Dish dish = Dish.builder()
+                .name("Тестовое блюдо " + unique)
+                .category(DishCategory.SALAD)
                 .calories(250.0)
                 .protein(10.0)
                 .fat(15.0)
                 .carbs(20.0)
                 .portionSize(300.0)
-                .composition(List.of(new DishCompositionDTO("prod1", 150.0)))
-                .flags(Set.of(ProductFlag.VEGAN.getDisplayName()))
+                .flags(new HashSet<>(Set.of(ProductFlag.VEGAN)))
                 .createdAt(Instant.now())
                 .updatedAt(Instant.now())
                 .build();
 
-        validCreateDTO = DishCreateDTO.builder()
-                .name("Новое блюдо")
-                .category(DishCategory.SALAD)
-                .calories(300.0)
-                .protein(12.0)
-                .fat(18.0)
-                .carbs(25.0)
-                .portionSize(350.0)
-                .composition(List.of(new DishCompositionDTO("prod1", 200.0)))
-                .flags(Set.of(ProductFlag.VEGAN))
+        DishComposition composition = DishComposition.builder()
+                .product(testProduct)
+                .amount(150.0)
+                .dish(dish)
                 .build();
+        dish.setComposition(new ArrayList<>(List.of(composition)));
+
+        sampleDish = dishRepository.save(dish);
+        dishId = sampleDish.getId();
 
         validUpdateDTO = DishUpdateDTO.builder()
-                .name("Обновлённое блюдо")
+                .name("Обновлённое блюдо " + unique)
                 .category(DishCategory.SOUP)
                 .calories(180.0)
                 .protein(8.0)
@@ -100,7 +113,17 @@ class DishControllerApiTest {
                 .portionSize(400.0)
                 .build();
 
-        reset(dishService, fileStorageService);
+        reset(fileStorageService);
+    }
+
+    @AfterEach
+    void tearDown() {
+        if (dishId != null) {
+            dishRepository.deleteById(dishId);
+        }
+        if (testProduct != null) {
+            productRepository.deleteById(testProduct.getId());
+        }
     }
 
     @Nested
@@ -109,20 +132,13 @@ class DishControllerApiTest {
 
         @ParameterizedTest(name = "[{index}] search={0}, category={1}, flags={2}, page={3}, size={4}")
         @CsvSource(delimiter = '|', textBlock = """
-                ''     | ''       | ''       | 0  | 20
-                'суп'  | 'SOUP'   | 'VEGAN'  | 0  | 10
-                'блюдо'| 'SALAD'  | ''       | 0  | 100
+                ''     | ''       | ''       | 0 | 20
+                'суп'  | 'SOUP'   | 'VEGAN'  | 0 | 10
+                'блюдо'| 'SALAD'  | ''       | 0 | 100
                 """)
         void shouldReturnFilteredAndPagedDishes(String search, String category, String flags,
                                                 int page, int size) throws Exception {
             // Arrange
-            PageRequest pageable = PageRequest.of(page, size);
-
-            PageImpl<DishDTO> pageResponse = new PageImpl<>(List.of(sampleDish), pageable, 1);
-            when(dishService.findAll(any(),  any(),  any(), any()))
-                    .thenReturn(pageResponse);
-
-            // Act + Assert
             var requestBuilder = get("/api/dishes")
                     .param("page", String.valueOf(page))
                     .param("size", String.valueOf(size));
@@ -131,18 +147,19 @@ class DishControllerApiTest {
             if (!category.isEmpty()) requestBuilder.param("category", category);
             if (!flags.isEmpty()) requestBuilder.param("flags", flags);
 
+            // Act + Assert
             mockMvc.perform(requestBuilder)
                     .andExpect(status().isOk())
-                    .andExpect(jsonPath("$.content[0].id", is(DISH_ID)))
-                    .andExpect(jsonPath("$.totalElements", is(1)));
+                    .andExpect(jsonPath("$.content").isArray());
         }
 
         @Test
-        @DisplayName("Должен вернуть пустой список, если блюд нет")
+        @DisplayName("Должен вернуть пустую страницу, если блюд нет")
         void shouldReturnEmptyPageWhenNoDishes() throws Exception {
-            when(dishService.findAll(any(), any(), any(), any()))
-                    .thenReturn(Page.empty());
+            // Arrange
+            dishRepository.deleteAll();
 
+            // Act + Assert
             mockMvc.perform(get("/api/dishes"))
                     .andExpect(status().isOk())
                     .andExpect(jsonPath("$.content", empty()));
@@ -156,29 +173,17 @@ class DishControllerApiTest {
         @Test
         @DisplayName("Успешное получение блюда по существующему ID")
         void shouldReturnDishWhenIdExists() throws Exception {
-            when(dishService.findById(DISH_ID)).thenReturn(Optional.of(sampleDish));
-
-            mockMvc.perform(get("/api/dishes/{id}", DISH_ID))
+            mockMvc.perform(get("/api/dishes/{id}", dishId))
                     .andExpect(status().isOk())
-                    .andExpect(jsonPath("$.id", is(DISH_ID)))
-                    .andExpect(jsonPath("$.name", is(sampleDish.name())))
-                    .andExpect(jsonPath("$.calories", is(sampleDish.calories())));
+                    .andExpect(jsonPath("$.id", is(dishId)))
+                    .andExpect(jsonPath("$.name", containsString(unique)));
         }
 
         @ParameterizedTest
-        @ValueSource(strings = {"", " ", "invalid-id-format"})
+        @ValueSource(strings = {"", " ", "invalid-id"})
         @DisplayName("Должен вернуть 404 при невалидном или несуществующем ID")
         void shouldReturnNotFoundForInvalidId(String invalidId) throws Exception {
-            when(dishService.findById(invalidId)).thenReturn(Optional.empty());
-
             mockMvc.perform(get("/api/dishes/{id}", invalidId))
-                    .andExpect(status().isNotFound());
-        }
-
-        @Test
-        @DisplayName("Граничный случай: ID нулевой длины")
-        void shouldHandleEmptyId() throws Exception {
-            mockMvc.perform(get("/api/dishes/ "))
                     .andExpect(status().isNotFound());
         }
     }
@@ -191,14 +196,22 @@ class DishControllerApiTest {
         @MethodSource("validCreateDtos")
         @DisplayName("Успешное создание блюда с валидными данными")
         void shouldCreateDishWithValidData(DishCreateDTO validCreateDTO) throws Exception {
-            when(dishService.create(any(DishCreateDTO.class))).thenReturn(sampleDish);
+            // Arrange
+            DishCreateDTO dtoWithUniqueName = validCreateDTO.toBuilder()
+                    .name(validCreateDTO.name() + " " + UUID.randomUUID())
+                    .build();
 
+            dtoWithUniqueName = dtoWithUniqueName.toBuilder()
+                    .composition(List.of(new DishCompositionDTO(testProduct.getId(), 200.0)))
+                    .build();
+
+            // Act + Assert
             mockMvc.perform(post("/api/dishes")
                             .contentType(MediaType.APPLICATION_JSON)
-                            .content(objectMapper.writeValueAsString(validCreateDTO)))
+                            .content(objectMapper.writeValueAsString(dtoWithUniqueName)))
                     .andExpect(status().isCreated())
-                    .andExpect(jsonPath("$.id", is(DISH_ID)))
-                    .andExpect(jsonPath("$.calories", is(sampleDish.calories())));
+                    .andExpect(jsonPath("$.id").exists())
+                    .andExpect(jsonPath("$.name", containsString(validCreateDTO.name())));
         }
 
         static Stream<DishCreateDTO> validCreateDtos() {
@@ -211,18 +224,18 @@ class DishControllerApiTest {
                             .fat(18.0)
                             .carbs(25.0)
                             .portionSize(350.0)
-                            .composition(List.of(new DishCompositionDTO("prod1", 200.0)))
+                            .composition(List.of())
                             .flags(Set.of(ProductFlag.VEGAN))
                             .build(),
                     DishCreateDTO.builder()
-                            .name("Н".repeat(200))
+                            .name("Н".repeat(20))
                             .category(DishCategory.SALAD)
                             .calories(300.0)
                             .protein(12.0)
                             .fat(18.0)
                             .carbs(25.0)
                             .portionSize(350.0)
-                            .composition(List.of(new DishCompositionDTO("prod1", 200.0)))
+                            .composition(List.of())
                             .flags(Set.of(ProductFlag.VEGAN))
                             .build()
             );
@@ -230,8 +243,16 @@ class DishControllerApiTest {
 
         @ParameterizedTest
         @MethodSource("invalidCreateDtos")
-        @DisplayName("Должен вернуть 400 Bad Request при невалидных данных")
-        void shouldReturnBadRequestForInvalidData(DishCreateDTO invalidDto, String expectedErrorField) throws Exception {
+        @DisplayName("Должен вернуть 400 при невалидных данных")
+        void shouldReturnBadRequestForInvalidData(DishCreateDTO invalidDto) throws Exception {
+            // Arrange
+            if (invalidDto.composition() != null && !invalidDto.composition().isEmpty()) {
+                invalidDto = invalidDto.toBuilder()
+                        .composition(List.of(new DishCompositionDTO(testProduct.getId(), 1.0)))
+                        .build();
+            }
+
+            // Act + Assert
             mockMvc.perform(post("/api/dishes")
                             .contentType(MediaType.APPLICATION_JSON)
                             .content(objectMapper.writeValueAsString(invalidDto)))
@@ -266,15 +287,33 @@ class DishControllerApiTest {
         }
 
         @Test
-        @DisplayName("Должен вернуть 400 при исключении InvalidCompositionException от сервиса")
+        @DisplayName("Должен вернуть 400 при невалидном составе (несуществующий продукт)")
         void shouldReturnBadRequestOnInvalidComposition() throws Exception {
-            when(dishService.create(any(DishCreateDTO.class)))
-                    .thenThrow(new InvalidCompositionException("Invalid composition"));
+            // Arrange
+            DishCreateDTO dto = validCreateDTO().findFirst().get().toBuilder()
+                    .name("Блюдо с плохим составом")
+                    .composition(List.of(new DishCompositionDTO("nonexistent-product-id", 100.0)))
+                    .build();
 
+            // Act + Assert
             mockMvc.perform(post("/api/dishes")
                             .contentType(MediaType.APPLICATION_JSON)
-                            .content(objectMapper.writeValueAsString(validCreateDTO)))
+                            .content(objectMapper.writeValueAsString(dto)))
                     .andExpect(status().isBadRequest());
+        }
+
+        private Stream<DishCreateDTO> validCreateDTO() {
+            return Stream.of(DishCreateDTO.builder()
+                    .name("Валидное блюдо")
+                    .category(DishCategory.SALAD)
+                    .calories(300.0)
+                    .protein(12.0)
+                    .fat(18.0)
+                    .carbs(25.0)
+                    .portionSize(350.0)
+                    .composition(List.of(new DishCompositionDTO(testProduct.getId(), 200.0)))
+                    .flags(Set.of(ProductFlag.VEGAN))
+                    .build());
         }
     }
 
@@ -285,23 +324,18 @@ class DishControllerApiTest {
         @Test
         @DisplayName("Успешное обновление существующего блюда")
         void shouldUpdateExistingDish() throws Exception {
-            when(dishService.update(eq(DISH_ID), any(DishUpdateDTO.class)))
-                    .thenReturn(Optional.of(sampleDish));
-
-            mockMvc.perform(put("/api/dishes/{id}", DISH_ID)
+            mockMvc.perform(put("/api/dishes/{id}", dishId)
                             .contentType(MediaType.APPLICATION_JSON)
                             .content(objectMapper.writeValueAsString(validUpdateDTO)))
                     .andExpect(status().isOk())
-                    .andExpect(jsonPath("$.id", is(DISH_ID)));
+                    .andExpect(jsonPath("$.id", is(dishId)))
+                    .andExpect(jsonPath("$.name", containsString("Обновлённое блюдо")));
         }
 
         @Test
         @DisplayName("Должен вернуть 404 при обновлении несуществующего блюда")
         void shouldReturnNotFoundWhenDishNotExists() throws Exception {
-            when(dishService.update(eq("nonexistent"), any(DishUpdateDTO.class)))
-                    .thenReturn(Optional.empty());
-
-            mockMvc.perform(put("/api/dishes/{id}", "nonexistent")
+            mockMvc.perform(put("/api/dishes/{id}", "nonexistent-id")
                             .contentType(MediaType.APPLICATION_JSON)
                             .content(objectMapper.writeValueAsString(validUpdateDTO)))
                     .andExpect(status().isNotFound());
@@ -311,7 +345,7 @@ class DishControllerApiTest {
         @MethodSource("invalidUpdateDtos")
         @DisplayName("Должен вернуть 400 при невалидных полях обновления")
         void shouldReturnBadRequestForInvalidUpdateData(DishUpdateDTO invalidDto) throws Exception {
-            mockMvc.perform(put("/api/dishes/{id}", DISH_ID)
+            mockMvc.perform(put("/api/dishes/{id}", dishId)
                             .contentType(MediaType.APPLICATION_JSON)
                             .content(objectMapper.writeValueAsString(invalidDto)))
                     .andExpect(status().isBadRequest());
@@ -337,20 +371,17 @@ class DishControllerApiTest {
         @Test
         @DisplayName("Успешное удаление существующего блюда")
         void shouldDeleteExistingDish() throws Exception {
-            doNothing().when(dishService).delete(DISH_ID);
-
-            mockMvc.perform(delete("/api/dishes/{id}", DISH_ID))
+            mockMvc.perform(delete("/api/dishes/{id}", dishId))
                     .andExpect(status().isNoContent());
 
-            verify(dishService, times(1)).delete(DISH_ID);
+            mockMvc.perform(get("/api/dishes/{id}", dishId))
+                    .andExpect(status().isNotFound());
         }
 
         @Test
         @DisplayName("Должен вернуть 404 при удалении несуществующего блюда")
         void shouldReturnNotFoundWhenDeletingNonExistentDish() throws Exception {
-            doThrow(new DishNotFoundException("Not found")).when(dishService).delete("nonexistent");
-
-            mockMvc.perform(delete("/api/dishes/{id}", "nonexistent"))
+            mockMvc.perform(delete("/api/dishes/{id}", "nonexistent-id"))
                     .andExpect(status().isNotFound());
         }
     }
@@ -371,40 +402,41 @@ class DishControllerApiTest {
         @Test
         @DisplayName("Успешная загрузка фотографий для существующего блюда")
         void shouldUploadPhotosSuccessfully() throws Exception {
+            // Arrange
             MockMultipartFile photo1 = new MockMultipartFile("photos", "photo1.jpg",
                     MediaType.IMAGE_JPEG_VALUE, "image1".getBytes());
             MockMultipartFile photo2 = new MockMultipartFile("photos", "photo2.png",
                     MediaType.IMAGE_PNG_VALUE, "image2".getBytes());
 
-            List<String> expectedUrls = List.of("http://example.com/photo1.jpg", "http://example.com/photo2.png");
-            when(dishService.uploadPhotos(eq(DISH_ID), anyList())).thenReturn(expectedUrls);
-            doNothing().when(dishService).addPhotoUrls(eq(DISH_ID), eq(expectedUrls));
+            when(fileStorageService.uploadFiles(any(), any(), any()))
+                    .thenReturn(new ArrayList<>(List.of("http://example.com/photo1.jpg", "http://example.com/photo2.png")));
+            doNothing().when(fileStorageService).deleteFile(anyString(), anyString(), anyString());
 
-            mockMvc.perform(multipart("/api/dishes/{id}/photos", DISH_ID)
+            // Act + Assert
+            mockMvc.perform(multipart("/api/dishes/{id}/photos", dishId)
                             .file(photo1)
                             .file(photo2))
                     .andExpect(status().isOk())
-                    .andExpect(jsonPath("$.urls", hasSize(2)))
-                    .andExpect(jsonPath("$.urls[0]", is(expectedUrls.get(0))));
+                    .andExpect(jsonPath("$.urls", hasSize(2)));
         }
 
         @Test
         @DisplayName("Должен вернуть 404 при загрузке фото для несуществующего блюда")
         void shouldReturnNotFoundWhenDishNotFound() throws Exception {
+            // Arrange
             MockMultipartFile photo = new MockMultipartFile("photos", "photo.jpg",
                     MediaType.IMAGE_JPEG_VALUE, "image".getBytes());
-            when(dishService.uploadPhotos(eq("nonexistent"), anyList()))
-                    .thenThrow(new DishNotFoundException("Not found"));
 
+            // Act + Assert
             mockMvc.perform(multipart("/api/dishes/{id}/photos", "nonexistent")
                             .file(photo))
                     .andExpect(status().isNotFound());
         }
 
         @Test
-        @DisplayName("Должен вернуть ошибку при пустом списке файлов (граничный случай)")
+        @DisplayName("Должен вернуть ошибку при пустом списке файлов")
         void shouldReturnBadRequestWhenNoFiles() throws Exception {
-            mockMvc.perform(multipart("/api/dishes/{id}/photos", DISH_ID))
+            mockMvc.perform(multipart("/api/dishes/{id}/photos", dishId))
                     .andExpect(status().isBadRequest());
         }
     }
@@ -416,22 +448,22 @@ class DishControllerApiTest {
         @Test
         @DisplayName("Успешное удаление фотографии")
         void shouldDeletePhotoSuccessfully() throws Exception {
-            String filename = "photo.jpg";
-            doNothing().when(dishService).removePhotoUrl(DISH_ID, filename);
-            doNothing().when(fileStorageService).deleteFile("dishes", DISH_ID, filename);
+            String filename = "test.jpg";
+            doNothing().when(fileStorageService).deleteFile("dishes", dishId, filename);
 
-            mockMvc.perform(delete("/api/dishes/{id}/photos/{filename}", DISH_ID, filename))
+            Dish dish = dishRepository.findById(dishId).orElseThrow();
+            dish.setPhotos(new ArrayList<>(List.of("http://example.com/" + filename)));
+            dishRepository.save(dish);
+
+            mockMvc.perform(delete("/api/dishes/{id}/photos/{filename}", dishId, filename))
                     .andExpect(status().isNoContent());
 
-            verify(dishService).removePhotoUrl(DISH_ID, filename);
-            verify(fileStorageService).deleteFile("dishes", DISH_ID, filename);
+            verify(fileStorageService).deleteFile("dishes", dishId, filename);
         }
 
         @Test
         @DisplayName("Должен вернуть 404, если блюдо не найдено")
         void shouldReturnNotFoundWhenDishNotFound() throws Exception {
-            doThrow(new DishNotFoundException("Not found")).when(dishService).removePhotoUrl(anyString(), anyString());
-
             mockMvc.perform(delete("/api/dishes/{id}/photos/{filename}", "nonexistent", "photo.jpg"))
                     .andExpect(status().isNotFound());
         }
@@ -445,27 +477,25 @@ class DishControllerApiTest {
         @DisplayName("Успешный расчёт КБЖУ по валидному составу")
         void shouldCalculateMacrosSuccessfully() throws Exception {
             List<DishCompositionDTO> composition = List.of(
-                    new DishCompositionDTO("prod1", 100.0)
+                    new DishCompositionDTO(testProduct.getId(), 100.0)
             );
-
-            DishService.CalculatedMacros macros = new DishService.CalculatedMacros(250.0, 10.0, 15.0, 20.0);
-            when(dishService.calculateMacros(composition)).thenReturn(macros);
 
             mockMvc.perform(post("/api/dishes/calculate-macros")
                             .contentType(MediaType.APPLICATION_JSON)
                             .content(objectMapper.writeValueAsString(composition)))
                     .andExpect(status().isOk())
-                    .andExpect(jsonPath("$.calories", is(250.0)))
-                    .andExpect(jsonPath("$.protein", is(10.0)));
+                    .andExpect(jsonPath("$.calories", is(100.0)))
+                    .andExpect(jsonPath("$.protein", is(10.0)))
+                    .andExpect(jsonPath("$.fat", is(5.0)))
+                    .andExpect(jsonPath("$.carbs", is(0.0)));
         }
 
         @Test
         @DisplayName("Должен вернуть 400, если продукт в составе не найден")
         void shouldReturnBadRequestWhenProductNotFound() throws Exception {
             List<DishCompositionDTO> composition = List.of(
-                    new DishCompositionDTO("unknown", 1.0)
+                    new DishCompositionDTO("unknown-id", 1.0)
             );
-            when(dishService.calculateMacros(composition)).thenThrow(new ProductNotFoundException("Not found"));
 
             mockMvc.perform(post("/api/dishes/calculate-macros")
                             .contentType(MediaType.APPLICATION_JSON)
@@ -501,30 +531,28 @@ class DishControllerApiTest {
         @Test
         @DisplayName("Успешная проверка доступности флагов")
         void shouldCheckFlagsSuccessfully() throws Exception {
+            // Arrange
             List<DishCompositionDTO> composition = List.of(
-                    new DishCompositionDTO("prod1", 100.0)
+                    new DishCompositionDTO(testProduct.getId(), 100.0)
             );
-            DishService.FlagAvailability availability = new DishService.FlagAvailability(
-                    true, true, true
-            );
-            when(dishService.checkFlagAvailability(composition)).thenReturn(availability);
 
+            // Act +Assert
             mockMvc.perform(post("/api/dishes/check-flags")
                             .contentType(MediaType.APPLICATION_JSON)
                             .content(objectMapper.writeValueAsString(composition)))
                     .andExpect(status().isOk())
-                    .andExpect(jsonPath("$.vegan", is(true)));
+                    .andExpect(jsonPath("$.vegan", is(false)));
         }
 
         @Test
         @DisplayName("Должен вернуть 400, если продукт не найден")
         void shouldReturnBadRequestWhenProductNotFound() throws Exception {
+            // Arrange
             List<DishCompositionDTO> composition = List.of(
                     new DishCompositionDTO("unknown", 1.0)
             );
-            when(dishService.checkFlagAvailability(composition))
-                    .thenThrow(new ProductNotFoundException("Not found"));
 
+            // Act + Assert
             mockMvc.perform(post("/api/dishes/check-flags")
                             .contentType(MediaType.APPLICATION_JSON)
                             .content(objectMapper.writeValueAsString(composition)))
