@@ -1,8 +1,11 @@
 package com.example.demo.products;
 
 import jakarta.validation.constraints.*;
+import lombok.Builder;
+
 import java.util.Set;
 
+@Builder(toBuilder = true)
 public record ProductCreateDTO(
         @NotBlank(message = "Название обязательно")
         @Size(min = 2, max = 200, message = "Название должно быть от 2 до 200 символов")

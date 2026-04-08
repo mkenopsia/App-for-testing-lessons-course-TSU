@@ -4,11 +4,14 @@ import com.example.demo.FileStorageService;
 import com.example.demo.products.*;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
+import org.springframework.validation.BindException;
+import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
 
@@ -17,13 +20,14 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 
+@Slf4j
 @RestController
 @RequestMapping("/api/dishes")
 @RequiredArgsConstructor
 public class DishController {
 
     private final DishService dishService;
-    private FileStorageService fileStorageService;
+    private final FileStorageService fileStorageService;
 
     /**
      * GET /api/dishes
@@ -165,7 +169,7 @@ public class DishController {
      */
     @PostMapping("/calculate-macros")
     public ResponseEntity<DishService.CalculatedMacros> calculateMacros(
-            @RequestBody List<DishCompositionDTO> composition
+            @RequestBody @Valid List<DishCompositionDTO> composition
     ) {
         try {
             DishService.CalculatedMacros macros = dishService.calculateMacros(composition);
@@ -189,5 +193,11 @@ public class DishController {
         } catch (ProductNotFoundException e) {
             return ResponseEntity.badRequest().build();
         }
+    }
+
+    @ExceptionHandler(MethodArgumentNotValidException.class)
+    @ResponseStatus(HttpStatus.BAD_REQUEST)
+    public String handle(BindException e) {
+        return e.getMessage();
     }
 }

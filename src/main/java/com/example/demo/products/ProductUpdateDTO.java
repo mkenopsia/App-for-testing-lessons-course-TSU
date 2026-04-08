@@ -3,9 +3,11 @@ package com.example.demo.products;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.Size;
+import lombok.Builder;
 
 import java.util.Set;
 
+@Builder(toBuilder = true)
 public record ProductUpdateDTO(
         @Size(min = 2, max = 200, message = "Название должно быть от 2 до 200 символов")
         String name,

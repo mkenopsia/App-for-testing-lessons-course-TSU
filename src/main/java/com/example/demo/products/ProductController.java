@@ -24,7 +24,7 @@ import java.util.Map;
 public class ProductController {
 
     private final ProductService productService;
-    private FileStorageService fileStorageService;
+    private final FileStorageService fileStorageService;
 
     /**
      * GET /api/products

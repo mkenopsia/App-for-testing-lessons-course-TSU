@@ -1,12 +1,14 @@
 package com.example.demo.dishes;
 
 import com.example.demo.products.ProductFlag;
+import lombok.Builder;
 
 import java.time.Instant;
 import java.util.List;
 import java.util.Set;
 import java.util.stream.Collectors;
 
+@Builder(toBuilder = true)
 public record DishDTO(
         String id,
         String name,

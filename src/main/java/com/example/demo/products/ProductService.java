@@ -150,7 +150,7 @@ public class ProductService {
      * Добавить URL фотографий к продукту
      */
     @Transactional
-    public ProductDTO addPhotoUrls(String productId, List<String> photoUrls) {
+    public void addPhotoUrls(String productId, List<String> photoUrls) {
         Product product = productRepository.findById(productId)
                 .orElseThrow(() -> new ProductNotFoundException(productId));
 
@@ -159,15 +159,14 @@ public class ProductService {
         }
         product.getPhotos().addAll(photoUrls);
 
-        Product updated = productRepository.save(product);
-        return ProductDTO.fromEntity(updated);
+        productRepository.save(product);
     }
 
     /**
      * Удалить URL фотографии из продукта
      */
     @Transactional
-    public ProductDTO removePhotoUrl(String productId, String filename) {
+    public void removePhotoUrl(String productId, String filename) {
         Product product = productRepository.findById(productId)
                 .orElseThrow(() -> new ProductNotFoundException(productId));
 
@@ -175,8 +174,6 @@ public class ProductService {
             product.getPhotos().removeIf(url -> url.contains(filename));
             productRepository.save(product);
         }
-
-        return ProductDTO.fromEntity(product);
     }
 
     /**

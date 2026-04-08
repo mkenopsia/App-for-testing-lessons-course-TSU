@@ -1,10 +1,13 @@
 package com.example.demo.products;
 
+import lombok.Builder;
+
 import java.time.Instant;
 import java.util.List;
 import java.util.Set;
 import java.util.stream.Collectors;
 
+@Builder(toBuilder = true)
 public record ProductDTO(
         String id,
         String name,

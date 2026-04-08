@@ -1,6 +1,7 @@
 package com.example.demo.dishes;
 
 import com.fasterxml.jackson.annotation.JsonCreator;
+import com.fasterxml.jackson.annotation.JsonValue;
 import lombok.Getter;
 
 @Getter
@@ -23,6 +24,7 @@ public enum DishCategory {
         return null;
     }
 
+    @JsonValue
     private final String displayName;
 
     DishCategory(String displayName) {

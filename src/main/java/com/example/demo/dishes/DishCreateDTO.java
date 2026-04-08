@@ -3,9 +3,12 @@ package com.example.demo.dishes;
 import com.example.demo.products.Product;
 import com.example.demo.products.ProductFlag;
 import jakarta.validation.constraints.*;
+import lombok.Builder;
+
 import java.util.List;
 import java.util.Set;
 
+@Builder(toBuilder = true)
 public record DishCreateDTO(
         @NotBlank(message = "Название обязательно")
         @Size(min = 2, max = 200, message = "Название должно быть от 2 до 200 символов")
@@ -27,9 +30,11 @@ public record DishCreateDTO(
         Double fat,
 
         @NotNull(message = "Углеводы обязательны")
+        @Min(value = 0, message = "Углеводы не могут быть отрицательными")
         Double carbs,
 
         @NotNull(message = "Размер порции обязателен")
+        @Min(value = 0, message = "Размер порции не может быть отрицательными")
         Double portionSize,
 
         @NotEmpty(message = "Состав блюда не может быть пустым")

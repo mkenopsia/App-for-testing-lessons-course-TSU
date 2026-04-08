@@ -174,7 +174,7 @@ public class DishService {
      * Добавить URL фотографий к блюду
      */
     @Transactional
-    public DishDTO addPhotoUrls(String dishId, List<String> photoUrls) {
+    public void addPhotoUrls(String dishId, List<String> photoUrls) {
         Dish dish = dishRepository.findById(dishId)
                 .orElseThrow(() -> new DishNotFoundException(dishId));
 
@@ -183,15 +183,14 @@ public class DishService {
         }
         dish.getPhotos().addAll(photoUrls);
 
-        Dish updated = dishRepository.save(dish);
-        return DishDTO.fromEntity(updated);
+        dishRepository.save(dish);
     }
 
     /**
      * Удалить URL фотографии из блюда
      */
     @Transactional
-    public DishDTO removePhotoUrl(String dishId, String filename) {
+    public void removePhotoUrl(String dishId, String filename) {
         Dish dish = dishRepository.findById(dishId)
                 .orElseThrow(() -> new DishNotFoundException(dishId));
 
@@ -199,8 +198,6 @@ public class DishService {
             dish.getPhotos().removeIf(url -> url.contains(filename));
             dishRepository.save(dish);
         }
-
-        return DishDTO.fromEntity(dish);
     }
 
     /**
