@@ -36,10 +36,12 @@ public class FileStorageService {
     public void deleteAllFiles(String root, String directory) {
         String dirPath = MinioPath.of(root, directory);
         minioStorageClient.deleteDirectory(dirPath);
+        log.info("Удалены фото из директории {}", dirPath);
     }
 
     public void deleteFile(String root, String directory, String filename) {
         String path = MinioPath.of(root, directory, filename);
         minioStorageClient.delete(path);
+        log.info("Удалено фото {}", path);
     }
 }

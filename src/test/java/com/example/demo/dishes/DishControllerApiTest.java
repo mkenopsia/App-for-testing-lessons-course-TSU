@@ -37,7 +37,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @AutoConfigureMockMvc
 @ActiveProfiles("test")
 @Transactional
-@DisplayName("API тесты контроллера блюд (актуальные DTO)")
+@DisplayName("API тесты контроллера блюд")
 class DishControllerApiTest {
 
     @Autowired
